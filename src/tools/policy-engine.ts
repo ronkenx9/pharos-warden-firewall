@@ -58,7 +58,8 @@ export async function checkTransaction(
   tx: { to: Address; value?: bigint; data?: Hex },
   policy: Policy,
   getTokenPrice: (tokenAddress: Address) => Promise<number>,
-  getNativePrice: () => Promise<number>
+  getNativePrice: () => Promise<number>,
+  getTokenDecimals: (tokenAddress: Address) => Promise<number>
 ): Promise<{ allowed: boolean; reason?: string }> {
   // 1. Check expiration
   const currentTimestamp = BigInt(Math.floor(Date.now() / 1000));
@@ -123,13 +124,9 @@ export async function checkTransaction(
           }
         }
 
-        // Calculate transfer value in USD
+        // Calculate transfer value in USD using on-chain token decimals
         const tokenPrice = await getTokenPrice(tokenAddress);
-        // Assuming 18 decimals default fallback, we should get decimals dynamically,
-        // but for safety we will default to 18 decimals unless it's a known token.
-        // We'll pass a helper/price function that incorporates token details.
-        const tokenDecimals = tokenAddress.toLowerCase() === '0x72df0bcd7276f2dfbac900d1ce63c272c4bccced' || 
-                              tokenAddress.toLowerCase() === '0xd4071393f8716661958f766df660033b3d35fd29' ? 6 : 18;
+        const tokenDecimals = await getTokenDecimals(tokenAddress);
 
         const valueUsd = (Number(amount) / Math.pow(10, tokenDecimals)) * tokenPrice;
         const limitUsd = Number(policy.maxTxValueUsd) / 1e6;

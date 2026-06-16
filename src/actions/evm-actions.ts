@@ -8,7 +8,7 @@ import {
   type Hex 
 } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { pharosTestnet } from '../chains.js';
+import { pharosTestnet, getTokenDecimals } from '../chains.js';
 import { checkTransaction, verifyPolicySignature, type Policy } from '../tools/policy-engine.js';
 
 // Simple price feed fallback helper
@@ -112,9 +112,7 @@ export const pharosFirewallTransferAction = {
 
     let tokenDecimals = 18;
     if (token_address) {
-      const isUSDC = token_address.toLowerCase() === '0x72df0bcd7276f2dfbac900d1ce63c272c4bccced';
-      const isUSDT = token_address.toLowerCase() === '0xd4071393f8716661958f766df660033b3d35fd29';
-      tokenDecimals = isUSDC || isUSDT ? 6 : 18;
+      tokenDecimals = await getTokenDecimals(client, token_address as Address);
 
       const rawAmount = parseUnits(amount, tokenDecimals);
       // Standard encoding
@@ -133,7 +131,8 @@ export const pharosFirewallTransferAction = {
       tx,
       parsedPolicy,
       dummyGetTokenPrice,
-      dummyGetNativePrice
+      dummyGetNativePrice,
+      (addr: Address) => getTokenDecimals(client, addr)
     );
 
     if (!checkResult.allowed) {
