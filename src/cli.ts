@@ -25,7 +25,9 @@ async function main() {
     
     const policy: Policy = {
       owner: account.address,
-      maxTxValueUsd: 500n * 1000000n, // $500 max limit
+      maxTxValueUsd: 500n * 1000000n, // $500 per-tx limit
+      maxWindowValueUsd: 2000n * 1000000n, // $2000 cumulative limit...
+      windowSeconds: 86400n, // ...per 24h rolling window
       allowedTokens: [], // all tokens allowed
       allowedDestinations: [], // all destinations allowed
       validUntil,

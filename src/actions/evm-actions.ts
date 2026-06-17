@@ -10,20 +10,8 @@ import {
 import { privateKeyToAccount } from 'viem/accounts';
 import { pharosTestnet, getTokenDecimals } from '../chains.js';
 import { checkTransaction, verifyPolicySignature, type Policy } from '../tools/policy-engine.js';
-
-// Simple price feed fallback helper
-async function dummyGetTokenPrice(tokenAddress: Address): Promise<number> {
-  const addr = tokenAddress.toLowerCase();
-  if (addr === '0x72df0bcd7276f2dfbac900d1ce63c272c4bccced') return 1.0; // USDC
-  if (addr === '0xd4071393f8716661958f766df660033b3d35fd29') return 1.0; // USDT
-  if (addr === '0x4e28826d32f1c398ded160dc16ac6873357d048f') return 3000.0; // WETH
-  if (addr === '0x8275c526d1bcec59a31d673929d3ce8d108ff5c7') return 65000.0; // WBTC
-  return 1.0;
-}
-
-async function dummyGetNativePrice(): Promise<number> {
-  return 3000.0; // ETH
-}
+import { getTokenPriceUsd, getNativePriceUsd } from '../tools/prices.js';
+import { velocityLedger } from '../tools/velocity.js';
 
 const ERC20_ABI = [
   {
@@ -53,7 +41,9 @@ export const pharosFirewallTransferAction = {
     rpc_url: z.string().optional().describe('Custom RPC URL override'),
     policy: z.object({
       owner: z.string().describe('EVM address of policy owner'),
-      maxTxValueUsd: z.string().describe('Max transaction value limit in USD with 6 decimals'),
+      maxTxValueUsd: z.string().describe('Per-tx value limit in USD with 6 decimals'),
+      maxWindowValueUsd: z.string().optional().describe('Cumulative USD cap (6 decimals) over windowSeconds; 0/omitted disables'),
+      windowSeconds: z.string().optional().describe('Rolling window for the cumulative cap, in seconds; 0/omitted disables'),
       allowedTokens: z.array(z.string()).describe('List of allowed token addresses'),
       allowedDestinations: z.array(z.string()).describe('List of allowed target addresses'),
       validUntil: z.string().describe('Policy expiration timestamp in seconds'),
@@ -67,6 +57,8 @@ export const pharosFirewallTransferAction = {
     const parsedPolicy: Policy = {
       owner: policy.owner as Address,
       maxTxValueUsd: BigInt(policy.maxTxValueUsd),
+      maxWindowValueUsd: BigInt(policy.maxWindowValueUsd ?? '0'),
+      windowSeconds: BigInt(policy.windowSeconds ?? '0'),
       allowedTokens: policy.allowedTokens.map((t: string) => t as Address),
       allowedDestinations: policy.allowedDestinations.map((d: string) => d as Address),
       validUntil: BigInt(policy.validUntil),
@@ -126,13 +118,14 @@ export const pharosFirewallTransferAction = {
       tx.value = parseUnits(amount, 18);
     }
 
-    // 4. Run firewall safety audit
+    // 4. Run firewall safety audit (real prices + cumulative velocity limit)
     const checkResult = await checkTransaction(
       tx,
       parsedPolicy,
-      dummyGetTokenPrice,
-      dummyGetNativePrice,
-      (addr: Address) => getTokenDecimals(client, addr)
+      getTokenPriceUsd,
+      getNativePriceUsd,
+      (addr: Address) => getTokenDecimals(client, addr),
+      velocityLedger
     );
 
     if (!checkResult.allowed) {
@@ -164,10 +157,17 @@ export const pharosFirewallTransferAction = {
         });
       }
 
+      // Record the settled USD value against the rolling window so subsequent
+      // transactions are rate-limited cumulatively.
+      if (checkResult.valueUsd > 0) {
+        velocityLedger.record(parsedPolicy.owner, checkResult.valueUsd);
+      }
+
       return {
         status: 'success',
         txHash: hash,
-        message: `Transaction executed successfully under safety policy. Hash: ${hash}`,
+        data: { valueUsd: checkResult.valueUsd },
+        message: `Transaction executed successfully under safety policy ($${checkResult.valueUsd.toFixed(2)}). Hash: ${hash}`,
       };
     } catch (err: any) {
       return {

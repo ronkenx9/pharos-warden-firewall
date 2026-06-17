@@ -13,16 +13,17 @@ TX ──▶ VERIFY POLICY SIG ──▶ DECODE & CHECK ──▶ ALLOW / BLOCK 
 ## What it does
 1. **Policy verification** — validates the owner's EIP-712 signature over the policy.
 2. **Transaction inspection** — decodes native transfers and ERC-20 `transfer`/`approve`.
-3. **Rule enforcement** — USD value caps, allowed tokens, allowed destinations, expiry.
-4. **Execution** — broadcasts only if every check passes.
+3. **Rule enforcement** — per-tx USD cap (live prices), cumulative velocity cap, allowed tokens, allowed destinations, expiry.
+4. **Execution** — broadcasts only if every check passes, then records the spend against the rolling window.
 
 ## Invariants
 - **Cryptographic enforcement** — every check requires a valid owner signature.
-- **Fail-closed** — anything that can't be decoded or doesn't match the policy is **rejected by default**.
-- **Accurate valuation** — ERC-20 decimals are resolved on-chain (`decimals()`), not guessed, so USD caps are correct for arbitrary tokens.
+- **Fail-closed** — anything that can't be decoded or doesn't match the policy is **rejected by default**; unknown tokens price to $0 so they can't inflate a cap.
+- **Real valuation** — USD caps use a **live price feed** (DeFiLlama coins API), not hardcoded prices, and on-chain `decimals()`. A WBTC transfer is valued at the real BTC price, not $1.
+- **Velocity limiting** — a per-tx cap alone is bypassed by many sub-limit transfers, so the firewall also enforces a **cumulative USD ceiling over a rolling window**.
 
 ## Policy (EIP-712)
-`owner, maxTxValueUsd, allowedTokens[], allowedDestinations[], validUntil` — signed under domain `PharosWardenFirewall v1` on chain `688689`.
+`owner, maxTxValueUsd, maxWindowValueUsd, windowSeconds, allowedTokens[], allowedDestinations[], validUntil` — signed under domain `PharosWardenFirewall v1` on chain `688689`. Set `maxWindowValueUsd`/`windowSeconds` to `0` to disable velocity limiting; e.g. `$500` per-tx with `$2000` per `86400`s.
 
 ## Quickstart
 ```bash
